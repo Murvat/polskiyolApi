@@ -56,28 +56,18 @@ public sealed partial class OfflineApiTests
     }
 
     [Fact]
-    public async Task FeedAndMaterialEventsFollowTheCurrentAssignmentOnAnOpenConnection()
+    public async Task MaterialEventsFollowTheCurrentAssignmentOnAnOpenConnection()
     {
         await using var host = new MemoryApiHost();
         using var classroom = await Classroom.Create(host);
         await using var student = ConnectHub(host, classroom.Student);
         await using var outside = ConnectHub(host, classroom.OtherTeacher);
-        var posts = Listen<ResourceChanged>(student, "FeedPostCreated");
-        var otherPosts = Listen<ResourceChanged>(outside, "FeedPostCreated");
-        var postDeletes = Listen<ResourceChanged>(student, "FeedPostDeleted");
         var materials = Listen<ResourceChanged>(student, "MaterialCreated");
         var covers = Listen<ResourceChanged>(student, "MaterialCoverUpdated");
         var materialDeletes = Listen<ResourceChanged>(student, "MaterialDeleted");
         var assignment = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var subscription = student.On("TeacherAssignmentChanged", () => { assignment.TrySetResult(); });
         await Task.WhenAll(student.StartAsync(), outside.StartAsync());
-
-        var postId = await CreateRealtimePost(classroom.Teacher, "Before reassignment");
-        Assert.Equal(postId, (await Next(posts)).Id);
-        await ExpectNoEvent(otherPosts);
-        using var deletedPost = await classroom.Teacher.DeleteAsync($"/api/feed-posts/{postId}");
-        Assert.Equal(HttpStatusCode.NoContent, deletedPost.StatusCode);
-        Assert.Equal(postId, (await Next(postDeletes)).Id);
 
         using var uploaded = await Upload(classroom.Teacher, "/api/materials", "lesson.pdf", "%PDF-1.5"u8.ToArray());
         Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
@@ -94,11 +84,17 @@ public sealed partial class OfflineApiTests
 
         await classroom.Assign(Classroom.OtherTeacherEmail);
         await assignment.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await CreateRealtimePost(classroom.Teacher, "Old classroom");
-        await ExpectNoEvent(posts);
-        var newPost = await CreateRealtimePost(classroom.OtherTeacher, "New classroom");
-        Assert.Equal(newPost, (await Next(posts)).Id);
-        Assert.Equal(newPost, (await Next(otherPosts)).Id);
+        var otherMaterials = Listen<ResourceChanged>(outside, "MaterialCreated");
+        using var oldClass = await Upload(classroom.Teacher, "/api/materials", "old.pdf", "%PDF-1.5"u8.ToArray());
+        Assert.Equal(HttpStatusCode.Created, oldClass.StatusCode);
+        await ExpectNoEvent(materials);
+        await ExpectNoEvent(otherMaterials);
+
+        using var newClass = await Upload(classroom.OtherTeacher, "/api/materials", "new.pdf", "%PDF-1.5"u8.ToArray());
+        Assert.Equal(HttpStatusCode.Created, newClass.StatusCode);
+        var current = await Read<MaterialResponse>(newClass);
+        Assert.Equal(current.Id, (await Next(materials)).Id);
+        Assert.Equal(current.Id, (await Next(otherMaterials)).Id);
     }
 
     [Fact]
@@ -155,10 +151,4 @@ public sealed partial class OfflineApiTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => { await events.ReadAsync(timeout.Token); });
     }
 
-    private static async Task<int> CreateRealtimePost(HttpClient teacher, string title)
-    {
-        using var result = await teacher.PostAsJsonAsync("/api/feed-posts", new { title, content = "Content" });
-        Assert.Equal(HttpStatusCode.Created, result.StatusCode);
-        return (await Read<FeedPostResponse>(result)).Id;
-    }
 }

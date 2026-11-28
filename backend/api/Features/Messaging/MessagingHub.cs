@@ -37,8 +37,6 @@ public sealed class MessagingHub(IApiData data) : Hub<IRealtimeClient>
 public interface IRealtimeClient
 {
     Task MessageCreated(MessageResponse message);
-    Task FeedPostCreated(ResourceChanged change);
-    Task FeedPostDeleted(ResourceChanged change);
     Task MaterialCreated(ResourceChanged change);
     Task MaterialCoverUpdated(ResourceChanged change);
     Task MaterialDeleted(ResourceChanged change);

@@ -23,12 +23,6 @@ public sealed class RealtimeNotifications(
         ]).MessageCreated(message);
     });
 
-    public Task FeedPostCreatedAsync(int teacherId, int postId) =>
-        NotifyClassroomAsync(teacherId, postId, nameof(IRealtimeClient.FeedPostCreated), (clients, change) => clients.FeedPostCreated(change));
-
-    public Task FeedPostDeletedAsync(int teacherId, int postId) =>
-        NotifyClassroomAsync(teacherId, postId, nameof(IRealtimeClient.FeedPostDeleted), (clients, change) => clients.FeedPostDeleted(change));
-
     public Task MaterialCreatedAsync(int teacherId, int materialId) =>
         NotifyClassroomAsync(teacherId, materialId, nameof(IRealtimeClient.MaterialCreated), (clients, change) => clients.MaterialCreated(change));
 

@@ -1,3 +1,5 @@
+using System.Net.Http.Headers;
+using PolskiYol.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -16,7 +18,8 @@ public sealed class ApiFixture : IAsyncLifetime
     public const string Password = "Integration_2026!";
     public const string AdminEmail = "admin@example.test";
 
-    private readonly PaymentInsertGate _paymentGate = new();
+    private readonly SaveGate<Payment> _paymentGate = new(EntityState.Added);
+    private readonly SaveGate<FeedPost> _feedDeleteGate = new(EntityState.Deleted);
     private readonly string _connectionString =
         Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
         ?? throw new InvalidOperationException("Configure ConnectionStrings__DefaultConnection for integration tests.");
@@ -37,7 +40,7 @@ public sealed class ApiFixture : IAsyncLifetime
         {
             builder.UseEnvironment("IntegrationTests");
             builder.ConfigureServices(services =>
-                services.AddDbContext<AppDbContext>(options => options.AddInterceptors(_paymentGate)));
+                services.AddDbContext<AppDbContext>(options => options.AddInterceptors(_paymentGate, _feedDeleteGate)));
         });
 
         using var scope = _factory.Services.CreateScope();
@@ -56,6 +59,18 @@ public sealed class ApiFixture : IAsyncLifetime
             HandleCookies = handleCookies
         });
 
+    public async Task AuthenticateAsync(HttpClient client, string email)
+    {
+        using var scope = _factory!.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var users = services.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = (await users.FindByEmailAsync(email))!;
+        var roles = await users.GetRolesAsync(user);
+        var token = services.GetRequiredService<IJwtService>()
+            .GenerateAccessToken(user, roles, DateTime.UtcNow.AddMinutes(5))!;
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+    }
+
     public AppDbContext CreateDatabase(string? temporaryName = null)
     {
         var connection = new SqlConnectionStringBuilder(_connectionString);
@@ -68,6 +83,7 @@ public sealed class ApiFixture : IAsyncLifetime
     }
 
     public void SynchronizeNextTwoPaymentInserts() => _paymentGate.Arm();
+    public void SynchronizeNextTwoFeedDeletes() => _feedDeleteGate.Arm();
 
     public async Task DisposeAsync()
     {
@@ -79,7 +95,7 @@ public sealed class ApiFixture : IAsyncLifetime
         await database.Database.EnsureDeletedAsync();
     }
 
-    private sealed class PaymentInsertGate : SaveChangesInterceptor
+    private sealed class SaveGate<TEntity>(EntityState state) : SaveChangesInterceptor where TEntity : class
     {
         private TaskCompletionSource? _ready;
         private int _arrivals;
@@ -97,7 +113,7 @@ public sealed class ApiFixture : IAsyncLifetime
         {
             var ready = _ready;
             if (ready is null || eventData.Context is null ||
-                !eventData.Context.ChangeTracker.Entries<Payment>().Any(e => e.State == EntityState.Added))
+                !eventData.Context.ChangeTracker.Entries<TEntity>().Any(e => e.State == state))
                 return result;
 
             if (Interlocked.Increment(ref _arrivals) == 2)

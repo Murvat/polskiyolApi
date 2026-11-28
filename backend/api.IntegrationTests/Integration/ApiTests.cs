@@ -140,6 +140,44 @@ public sealed class ApiTests(ApiFixture fixture) : IClassFixture<ApiFixture>
         Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
     }
 
+    [Fact]
+    public async Task FeedFiltersTranslateInSqlAndConcurrentDeletionReturnsNotFound()
+    {
+        using var admin = fixture.CreateClient();
+        using var teacher = fixture.CreateClient();
+        using var otherTeacher = fixture.CreateClient();
+        using var student = fixture.CreateClient();
+        var teacherEmail = await Register(teacher, "teacher");
+        var otherTeacherEmail = await Register(otherTeacher, "teacher");
+        var studentEmail = await Register(student, "student");
+        await fixture.AuthenticateAsync(admin, ApiFixture.AdminEmail);
+        await fixture.AuthenticateAsync(teacher, teacherEmail);
+        await fixture.AuthenticateAsync(otherTeacher, otherTeacherEmail);
+        await fixture.AuthenticateAsync(student, studentEmail);
+        Assert.Empty((await student.GetFromJsonAsync<FeedPostResponse[]>("/api/feed-posts"))!);
+        await AssignTeacher(admin, studentEmail, teacherEmail);
+
+        using var first = await teacher.PostAsJsonAsync("/api/feed-posts", new { title = "Assigned", content = "Content" });
+        using var second = await otherTeacher.PostAsJsonAsync("/api/feed-posts", new { title = "Other", content = "Content" });
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        var own = (await first.Content.ReadFromJsonAsync<FeedPostResponse>())!;
+        var other = (await second.Content.ReadFromJsonAsync<FeedPostResponse>())!;
+        var studentPosts = await student.GetFromJsonAsync<FeedPostResponse[]>("/api/feed-posts?limit=1");
+        Assert.Equal(own.Id, Assert.Single(studentPosts!).Id);
+        using var adminRead = await admin.GetAsync($"/api/feed-posts/{other.Id}");
+        Assert.Equal(HttpStatusCode.OK, adminRead.StatusCode);
+
+        fixture.SynchronizeNextTwoFeedDeletes();
+        var path = $"/api/feed-posts/{own.Id}";
+        var deletes = await Task.WhenAll(teacher.DeleteAsync(path), teacher.DeleteAsync(path));
+        using var firstDelete = deletes[0];
+        using var secondDelete = deletes[1];
+        var statuses = new[] { firstDelete.StatusCode, secondDelete.StatusCode };
+        Assert.Contains(HttpStatusCode.NoContent, statuses);
+        Assert.Contains(HttpStatusCode.NotFound, statuses);
+    }
+
     private static Task<bool> HasLegacyTeacherColumn(AppDbContext database) =>
         database.Database.SqlQueryRaw<bool>(
             "SELECT CAST(CASE WHEN COL_LENGTH('Conversations', 'TeacherId1') IS NULL THEN 0 ELSE 1 END AS bit) AS [Value]")

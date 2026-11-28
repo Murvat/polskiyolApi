@@ -1,10 +1,11 @@
 namespace PolskiYol.Features;
 
-public sealed record CurrentUser(Guid Id, CurrentUserRole Role);
+public sealed record CurrentUser(Guid UserId, UserRole Role);
 
-public enum CurrentUserRole
+public enum UserRole
 {
     None,
     Teacher,
-    Student
+    Student,
+    Admin
 }

@@ -363,6 +363,48 @@ public sealed partial class OfflineApiTests
         Assert.Contains(details.Errors.Keys, key => string.Equals(key, "ExpectedAmount", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task AdminReadsAllFeedPostsAndStudentAccessFollowsReassignment()
+    {
+        await using var host = new MemoryApiHost();
+        using var classroom = await Classroom.Create(host);
+        using var admin = host.Connect();
+        await Login(admin, "admin@example.test");
+
+        using var first = await classroom.Teacher.PostAsJsonAsync("/api/feed-posts", new { title = "First", content = "Content" });
+        using var second = await classroom.OtherTeacher.PostAsJsonAsync("/api/feed-posts", new { title = "Second", content = "Content" });
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, second.StatusCode);
+        var firstPost = await Read<FeedPostResponse>(first);
+        var secondPost = await Read<FeedPostResponse>(second);
+        Assert.Equal(DateTimeKind.Utc, firstPost.CreatedAt.Kind);
+        var firstPath = $"/api/feed-posts/{firstPost.Id}";
+        var secondPath = $"/api/feed-posts/{secondPost.Id}";
+        var location = Assert.IsType<Uri>(first.Headers.Location);
+        Assert.Equal(firstPath, location.IsAbsoluteUri ? location.AbsolutePath : location.OriginalString);
+
+        using var firstPage = await admin.GetAsync("/api/feed-posts?limit=1");
+        Assert.Equal(secondPost.Id, Assert.Single(await Read<FeedPostResponse[]>(firstPage)).Id);
+        var cursor = Assert.Single(firstPage.Headers.GetValues("X-Next-Before-Id"));
+        using var secondPage = await admin.GetAsync($"/api/feed-posts?limit=1&beforeId={cursor}");
+        Assert.Equal(firstPost.Id, Assert.Single(await Read<FeedPostResponse[]>(secondPage)).Id);
+        Assert.False(secondPage.Headers.Contains("X-Next-Before-Id"));
+        using var adminRead = await admin.GetAsync(secondPath);
+        Assert.Equal(HttpStatusCode.OK, adminRead.StatusCode);
+        using var adminWrite = await admin.PostAsJsonAsync("/api/feed-posts", new { title = "Denied", content = "Denied" });
+        using var adminDelete = await admin.DeleteAsync(firstPath);
+        Assert.Equal(HttpStatusCode.Forbidden, adminWrite.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, adminDelete.StatusCode);
+
+        using var before = await classroom.Student.GetAsync(secondPath);
+        Assert.Equal(HttpStatusCode.NotFound, before.StatusCode);
+        await classroom.Assign(Classroom.OtherTeacherEmail);
+        using var previous = await classroom.Student.GetAsync(firstPath);
+        using var current = await classroom.Student.GetAsync(secondPath);
+        Assert.Equal(HttpStatusCode.NotFound, previous.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, current.StatusCode);
+    }
+
     private static async Task<T> Read<T>(HttpResponseMessage response)
     {
         response.EnsureSuccessStatusCode();

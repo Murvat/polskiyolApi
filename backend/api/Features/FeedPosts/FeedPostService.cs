@@ -6,8 +6,9 @@ public static class FeedPostService
         CurrentUser currentUser, IQueryable<FeedPost> source) =>
         currentUser.Role switch
         {
-            CurrentUserRole.Teacher => source.Where(p => p.Teacher.UserId == currentUser.Id),
-            CurrentUserRole.Student => source.Where(p => p.Teacher.Students.Any(s => s.UserId == currentUser.Id)),
+            UserRole.Admin => source,
+            UserRole.Teacher => source.Where(p => p.Teacher.UserId == currentUser.UserId),
+            UserRole.Student => source.Where(p => p.Teacher.Students.Any(s => s.UserId == currentUser.UserId)),
             _ => source.Where(p => false)
         };
 

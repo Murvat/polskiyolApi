@@ -1,14 +1,14 @@
-# SignalR messaging, feed posts, and materials
+# SignalR messaging and materials
 
 Connect to `/hubs/messages` with a teacher or student JWT. Supply the current token through the SignalR client's access-token factory so a reconnect can use a refreshed token. Use HTTPS and keep query strings out of reverse-proxy access logs. Browser WebSocket connections can carry tokens in the query string.
 
 ## Live events
 
 - Call `JoinConversation(conversationId)` for the active conversation. Call `LeaveConversation(conversationId)` when leaving it. `MessageCreated` carries the same message object returned by REST.
-- `FeedPostCreated`, `FeedPostDeleted`, `MaterialCreated`, `MaterialCoverUpdated`, and `MaterialDeleted` carry an object with an `id` field. Fetch the affected data through REST or remove the deleted item locally.
+- `MaterialCreated`, `MaterialCoverUpdated`, and `MaterialDeleted` carry an object with an `id` field. Fetch the affected data through REST or remove the deleted item locally.
 - `TeacherAssignmentChanged` has no payload. Refetch the student profile, conversations, feed, and materials. Join the active conversation again if it is still accessible.
 
-Continue to send messages, create feed posts, and upload materials through the existing REST endpoints. Notifications reflect successful saves and can be missed during disconnection.
+Continue to send messages and upload materials through the existing REST endpoints. Notifications reflect successful saves and can be missed during disconnection. Read and update feed posts through REST.
 
 ## Reconnect and recover
 

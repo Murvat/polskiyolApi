@@ -87,11 +87,12 @@ public sealed class FeatureServiceTests
 
         Assert.Equal(teacher.Id, post.TeacherId);
         Assert.Equal(Now, post.CreatedAt);
-        Assert.Single(FeedPostService.GetAccessiblePosts(new CurrentUser(teacher.UserId, CurrentUserRole.Teacher), posts));
-        Assert.Single(FeedPostService.GetAccessiblePosts(new CurrentUser(student.UserId, CurrentUserRole.Student), posts));
-        Assert.Empty(FeedPostService.GetAccessiblePosts(new CurrentUser(Guid.NewGuid(), CurrentUserRole.Teacher), posts));
-        Assert.Empty(FeedPostService.GetAccessiblePosts(new CurrentUser(Guid.NewGuid(), CurrentUserRole.Student), posts));
-        Assert.Empty(FeedPostService.GetAccessiblePosts(new CurrentUser(teacher.UserId, CurrentUserRole.None), posts));
+        Assert.Single(FeedPostService.GetAccessiblePosts(new CurrentUser(teacher.UserId, UserRole.Teacher), posts));
+        Assert.Single(FeedPostService.GetAccessiblePosts(new CurrentUser(student.UserId, UserRole.Student), posts));
+        Assert.Empty(FeedPostService.GetAccessiblePosts(new CurrentUser(Guid.NewGuid(), UserRole.Teacher), posts));
+        Assert.Empty(FeedPostService.GetAccessiblePosts(new CurrentUser(Guid.NewGuid(), UserRole.Student), posts));
+        Assert.Empty(FeedPostService.GetAccessiblePosts(new CurrentUser(teacher.UserId, UserRole.None), posts));
+        Assert.Same(posts, FeedPostService.GetAccessiblePosts(new CurrentUser(Guid.NewGuid(), UserRole.Admin), posts));
         request.Content += "a";
         Assert.False(Valid(request));
     }
@@ -228,6 +229,41 @@ public sealed class FeatureServiceTests
         Assert.Equal(10m, summary.TotalPaid);
         Assert.Equal(20m, summary.TotalDelayed);
         Assert.Equal((1, 1, 1), (summary.PaidCount, summary.DueCount, summary.DelayedCount));
+    }
+
+    [Theory]
+    [InlineData("Teacher", UserRole.Teacher)]
+    [InlineData("Student", UserRole.Student)]
+    [InlineData("Admin", UserRole.Admin)]
+    public void CurrentUserResolvesAuthenticatedIdentityAndRole(string role, UserRole expectedRole)
+    {
+        var userId = Guid.NewGuid();
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, userId.ToString()), new Claim(ClaimTypes.Role, role)
+        ], "unit"));
+
+        Assert.Equal(new CurrentUser(userId, expectedRole), principal.ResolveCurrentUser());
+    }
+
+    [Theory]
+    [InlineData(null, "Teacher", null)]
+    [InlineData("invalid", "Teacher", null)]
+    [InlineData("00000000-0000-0000-0000-000000000000", "Teacher", null)]
+    [InlineData("valid", null, null)]
+    [InlineData("valid", "Unsupported", null)]
+    [InlineData("valid", "Teacher", "Admin")]
+    [InlineData("valid", "Student", "Unsupported")]
+    public void CurrentUserRejectsInvalidOrAmbiguousClaims(string? identifier, string? role, string? secondRole)
+    {
+        var claims = new List<Claim>();
+        if (identifier is not null)
+            claims.Add(new Claim(ClaimTypes.NameIdentifier, identifier == "valid" ? Guid.NewGuid().ToString() : identifier));
+        if (role is not null)
+            claims.Add(new Claim(ClaimTypes.Role, role));
+        if (secondRole is not null)
+            claims.Add(new Claim(ClaimTypes.Role, secondRole));
+
+        Assert.Null(new ClaimsPrincipal(new ClaimsIdentity(claims, "unit")).ResolveCurrentUser());
     }
 
     private static ClaimsPrincipal Principal(string role) =>

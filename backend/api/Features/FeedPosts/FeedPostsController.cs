@@ -1,24 +1,20 @@
-using PolskiYol.Features.Realtime;
 using PolskiYol.Data;
 using System.ComponentModel.DataAnnotations;
 using PolskiYol.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authorization;
-using System.Security.Claims;
 
-[Authorize(Roles = "Teacher,Student")]
+[Authorize(Roles = "Teacher,Student,Admin")]
 [ApiController]
 [Route("api/feed-posts")]
 public class FeedPostsController : ControllerBase
 {
     private readonly IApiData _data;
-    private readonly RealtimeNotifications _notifications;
 
-    public FeedPostsController(IApiData data, RealtimeNotifications notifications)
+    public FeedPostsController(IApiData data)
     {
         _data = data;
-        _notifications = notifications;
     }
 
     // GET /api/feed-posts
@@ -28,7 +24,7 @@ public class FeedPostsController : ControllerBase
         [FromQuery, Range(1, int.MaxValue)] int? beforeId = null,
         CancellationToken cancellationToken = default)
     {
-        var currentUser = ResolveCurrentUser();
+        var currentUser = User.ResolveCurrentUser();
         if (currentUser is null)
             return Unauthorized();
 
@@ -53,7 +49,7 @@ public class FeedPostsController : ControllerBase
         int id,
         CancellationToken cancellationToken)
     {
-        var currentUser = ResolveCurrentUser();
+        var currentUser = User.ResolveCurrentUser();
         if (currentUser is null)
             return Unauthorized();
 
@@ -75,25 +71,26 @@ public class FeedPostsController : ControllerBase
         [FromBody] FeedPostAddRequest request,
         CancellationToken cancellationToken)
     {
-        var currentUser = ResolveCurrentUser();
+        var currentUser = User.ResolveCurrentUser();
         if (currentUser is null)
             return Unauthorized();
 
-        var teacher = await _data.Query<Teacher>()
-            .SingleOrDefaultAsync(
-                t => t.UserId == currentUser.Id,
-                cancellationToken);
-
-        if (teacher is null)
+        if (currentUser.Role != UserRole.Teacher)
             return Forbid();
 
-        var post = FeedPostService.CreatePost(request, teacher.Id, DateTime.UtcNow);
+        var teacherId = await _data.Query<Teacher>()
+            .Where(teacher => teacher.UserId == currentUser.UserId)
+            .Select(teacher => (int?)teacher.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (teacherId is null)
+            return Forbid();
+
+        var post = FeedPostService.CreatePost(request, teacherId.Value, DateTime.UtcNow);
 
         _data.Add(post);
 
         await _data.SaveChangesAsync(cancellationToken);
-
-        await _notifications.FeedPostCreatedAsync(post.TeacherId, post.Id);
 
         return CreatedAtAction(
             nameof(GetPost),
@@ -108,11 +105,14 @@ public class FeedPostsController : ControllerBase
         int id,
         CancellationToken cancellationToken)
     {
-        var currentUser = ResolveCurrentUser();
+        var currentUser = User.ResolveCurrentUser();
         if (currentUser is null)
             return Unauthorized();
 
-        var post = await FeedPostService.GetAccessiblePosts(currentUser, _data.Query<FeedPost>(track: true))
+        if (currentUser.Role != UserRole.Teacher)
+            return Forbid();
+
+        var post = await GetAccessiblePosts(currentUser, track: true)
             .SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
 
         if (post is null)
@@ -120,27 +120,18 @@ public class FeedPostsController : ControllerBase
 
         _data.Remove(post);
 
-        await _data.SaveChangesAsync(cancellationToken);
-
-        await _notifications.FeedPostDeletedAsync(post.TeacherId, post.Id);
+        try
+        {
+            await _data.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return NotFound();
+        }
 
         return NoContent();
     }
 
-    private IQueryable<FeedPost> GetAccessiblePosts(CurrentUser currentUser) =>
-        FeedPostService.GetAccessiblePosts(currentUser, _data.Query<FeedPost>());
-
-    private CurrentUser? ResolveCurrentUser()
-    {
-        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
-            return null;
-
-        var role = CurrentUserRole.None;
-        if (User.IsInRole("Teacher"))
-            role = CurrentUserRole.Teacher;
-        else if (User.IsInRole("Student"))
-            role = CurrentUserRole.Student;
-
-        return new CurrentUser(userId, role);
-    }
+    private IQueryable<FeedPost> GetAccessiblePosts(CurrentUser currentUser, bool track = false) =>
+        FeedPostService.GetAccessiblePosts(currentUser, _data.Query<FeedPost>(track));
 }
