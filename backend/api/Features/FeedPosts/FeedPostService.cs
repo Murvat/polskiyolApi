@@ -1,29 +1,15 @@
-using System.Security.Claims;
-
 namespace PolskiYol.Features;
 
 public static class FeedPostService
 {
     public static IQueryable<FeedPost> GetAccessiblePosts(
-        Guid currentUserId, ClaimsPrincipal principal, IQueryable<FeedPost> source)
-    {
-        var query = source;
-
-        if (principal.IsInRole("Teacher"))
+        CurrentUser currentUser, IQueryable<FeedPost> source) =>
+        currentUser.Role switch
         {
-            return query.Where(
-                p => p.Teacher.UserId == currentUserId);
-        }
-
-        if (principal.IsInRole("Student"))
-        {
-            return query.Where(p =>
-                p.Teacher.Students.Any(
-                    s => s.UserId == currentUserId));
-        }
-
-        return query.Where(p => false);
-    }
+            CurrentUserRole.Teacher => source.Where(p => p.Teacher.UserId == currentUser.Id),
+            CurrentUserRole.Student => source.Where(p => p.Teacher.Students.Any(s => s.UserId == currentUser.Id)),
+            _ => source.Where(p => false)
+        };
 
     public static FeedPost CreatePost(FeedPostAddRequest request, int teacherId, DateTime utcNow) => new()
     {

@@ -139,9 +139,17 @@ public sealed partial class OfflineApiTests
         var older = await classroom.Student.GetFromJsonAsync<FeedPostResponse[]>($"/api/feed-posts?beforeId={cursor}");
         Assert.Equal("First", Assert.Single(older!).Title);
 
-        using var denied = await classroom.OtherTeacher.DeleteAsync($"/api/feed-posts/{latest.Id}");
+        var postUrl = $"/api/feed-posts/{latest.Id}";
+        using var studentRead = await classroom.Student.GetAsync(postUrl);
+        Assert.Equal(HttpStatusCode.OK, studentRead.StatusCode);
+        using var unrelatedRead = await classroom.OtherTeacher.GetAsync(postUrl);
+        Assert.Equal(HttpStatusCode.NotFound, unrelatedRead.StatusCode);
+        using var studentDelete = await classroom.Student.DeleteAsync(postUrl);
+        Assert.Equal(HttpStatusCode.Forbidden, studentDelete.StatusCode);
+
+        using var denied = await classroom.OtherTeacher.DeleteAsync(postUrl);
         Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
-        using var deleted = await classroom.Teacher.DeleteAsync($"/api/feed-posts/{latest.Id}");
+        using var deleted = await classroom.Teacher.DeleteAsync(postUrl);
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
     }
 

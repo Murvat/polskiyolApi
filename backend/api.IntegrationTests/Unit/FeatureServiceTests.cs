@@ -87,9 +87,11 @@ public sealed class FeatureServiceTests
 
         Assert.Equal(teacher.Id, post.TeacherId);
         Assert.Equal(Now, post.CreatedAt);
-        Assert.Single(FeedPostService.GetAccessiblePosts(teacher.UserId, Principal("Teacher"), posts));
-        Assert.Single(FeedPostService.GetAccessiblePosts(student.UserId, Principal("Student"), posts));
-        Assert.Empty(FeedPostService.GetAccessiblePosts(Guid.NewGuid(), Principal("Teacher"), posts));
+        Assert.Single(FeedPostService.GetAccessiblePosts(new CurrentUser(teacher.UserId, CurrentUserRole.Teacher), posts));
+        Assert.Single(FeedPostService.GetAccessiblePosts(new CurrentUser(student.UserId, CurrentUserRole.Student), posts));
+        Assert.Empty(FeedPostService.GetAccessiblePosts(new CurrentUser(Guid.NewGuid(), CurrentUserRole.Teacher), posts));
+        Assert.Empty(FeedPostService.GetAccessiblePosts(new CurrentUser(Guid.NewGuid(), CurrentUserRole.Student), posts));
+        Assert.Empty(FeedPostService.GetAccessiblePosts(new CurrentUser(teacher.UserId, CurrentUserRole.None), posts));
         request.Content += "a";
         Assert.False(Valid(request));
     }

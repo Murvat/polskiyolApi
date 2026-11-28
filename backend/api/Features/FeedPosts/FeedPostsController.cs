@@ -28,12 +28,11 @@ public class FeedPostsController : ControllerBase
         [FromQuery, Range(1, int.MaxValue)] int? beforeId = null,
         CancellationToken cancellationToken = default)
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-
-        if (!Guid.TryParse(userId, out Guid currentUserId))
+        var currentUser = ResolveCurrentUser();
+        if (currentUser is null)
             return Unauthorized();
 
-        var posts = await GetAccessiblePosts(currentUserId)
+        var posts = await GetAccessiblePosts(currentUser)
             .Where(p => !beforeId.HasValue || p.Id < beforeId.Value)
             .OrderByDescending(p => p.Id)
             .Take(limit + 1)
@@ -54,12 +53,11 @@ public class FeedPostsController : ControllerBase
         int id,
         CancellationToken cancellationToken)
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-
-        if (!Guid.TryParse(userId, out Guid currentUserId))
+        var currentUser = ResolveCurrentUser();
+        if (currentUser is null)
             return Unauthorized();
 
-        var post = await GetAccessiblePosts(currentUserId)
+        var post = await GetAccessiblePosts(currentUser)
             .SingleOrDefaultAsync(
                 p => p.Id == id,
                 cancellationToken);
@@ -77,14 +75,13 @@ public class FeedPostsController : ControllerBase
         [FromBody] FeedPostAddRequest request,
         CancellationToken cancellationToken)
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-
-        if (!Guid.TryParse(userId, out Guid currentUserId))
+        var currentUser = ResolveCurrentUser();
+        if (currentUser is null)
             return Unauthorized();
 
         var teacher = await _data.Query<Teacher>()
             .SingleOrDefaultAsync(
-                t => t.UserId == currentUserId,
+                t => t.UserId == currentUser.Id,
                 cancellationToken);
 
         if (teacher is null)
@@ -111,12 +108,11 @@ public class FeedPostsController : ControllerBase
         int id,
         CancellationToken cancellationToken)
     {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-
-        if (!Guid.TryParse(userId, out Guid currentUserId))
+        var currentUser = ResolveCurrentUser();
+        if (currentUser is null)
             return Unauthorized();
 
-        var post = await FeedPostService.GetAccessiblePosts(currentUserId, User, _data.Query<FeedPost>(track: true))
+        var post = await FeedPostService.GetAccessiblePosts(currentUser, _data.Query<FeedPost>(track: true))
             .SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
 
         if (post is null)
@@ -131,6 +127,20 @@ public class FeedPostsController : ControllerBase
         return NoContent();
     }
 
-    private IQueryable<FeedPost> GetAccessiblePosts(Guid currentUserId) =>
-        FeedPostService.GetAccessiblePosts(currentUserId, User, _data.Query<FeedPost>());
+    private IQueryable<FeedPost> GetAccessiblePosts(CurrentUser currentUser) =>
+        FeedPostService.GetAccessiblePosts(currentUser, _data.Query<FeedPost>());
+
+    private CurrentUser? ResolveCurrentUser()
+    {
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+            return null;
+
+        var role = CurrentUserRole.None;
+        if (User.IsInRole("Teacher"))
+            role = CurrentUserRole.Teacher;
+        else if (User.IsInRole("Student"))
+            role = CurrentUserRole.Student;
+
+        return new CurrentUser(userId, role);
+    }
 }
