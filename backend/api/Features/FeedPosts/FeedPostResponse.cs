@@ -18,7 +18,8 @@ public class FeedPostResponse
             Title = post.Title,
             Content = post.Content,
             PostImageKey = post.PostImageKey,
-            CreatedAt = post.CreatedAt
+            // SQL Server datetime2 preserves the UTC value but does not store its kind.
+            CreatedAt = DateTime.SpecifyKind(post.CreatedAt, DateTimeKind.Utc)
         };
     }
 }

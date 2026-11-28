@@ -167,6 +167,10 @@ public sealed class ApiTests(ApiFixture fixture) : IClassFixture<ApiFixture>
         Assert.Equal(own.Id, Assert.Single(studentPosts!).Id);
         using var adminRead = await admin.GetAsync($"/api/feed-posts/{other.Id}");
         Assert.Equal(HttpStatusCode.OK, adminRead.StatusCode);
+        var persistedPost = (await adminRead.Content.ReadFromJsonAsync<FeedPostResponse>())!;
+        Assert.Equal(DateTimeKind.Utc, other.CreatedAt.Kind);
+        Assert.Equal(DateTimeKind.Utc, persistedPost.CreatedAt.Kind);
+        Assert.Equal(other.CreatedAt, persistedPost.CreatedAt);
 
         fixture.SynchronizeNextTwoFeedDeletes();
         var path = $"/api/feed-posts/{own.Id}";

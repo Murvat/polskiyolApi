@@ -266,6 +266,17 @@ public sealed class FeatureServiceTests
         Assert.Null(new ClaimsPrincipal(new ClaimsIdentity(claims, "unit")).ResolveCurrentUser());
     }
 
+    [Fact]
+    public void CurrentUserRejectsClaimsSplitAcrossAuthenticatedIdentities()
+    {
+        var identifier = new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, Guid.NewGuid().ToString())
+        ], "unit-id");
+        var role = new ClaimsIdentity([new Claim(ClaimTypes.Role, "Teacher")], "unit-role");
+
+        Assert.Null(new ClaimsPrincipal([identifier, role]).ResolveCurrentUser());
+    }
+
     private static ClaimsPrincipal Principal(string role) =>
         new(new ClaimsIdentity([new Claim(ClaimTypes.Role, role)], "unit"));
 
