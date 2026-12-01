@@ -227,6 +227,39 @@ public sealed partial class OfflineApiTests
     }
 
     [Fact]
+    public async Task LiveLessonCreationRequiresUtcAndTeacherControlsRejectStudents()
+    {
+        await using var host = new MemoryApiHost();
+        using var classroom = await Classroom.Create(host);
+        var student = (await classroom.Student.GetFromJsonAsync<StudentResponse>("/api/students/me"))!;
+        var lesson = new
+        {
+            durationMinutes = 45,
+            topic = "Live group",
+            startsAt = "2026-11-28T12:00:00",
+            studentIds = new[] { student.Id },
+            liveEnabled = true,
+        };
+        using var invalid = await classroom.Teacher.PostAsJsonAsync("/api/lessons", lesson);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var created = await classroom.Teacher.PostAsJsonAsync("/api/lessons",
+            lesson with { startsAt = "2026-11-28T12:00:00Z" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var item = await Read<LessonResponse>(created);
+        Assert.True(item.LiveEnabled);
+        Assert.Equal(DateTimeKind.Utc, item.StartsAt.Kind);
+
+        var path = $"/api/lessons/{item.Id}/live";
+        using var deniedStart = await classroom.Student.PostAsync(path + "/start", null);
+        using var deniedEnd = await classroom.Student.PostAsync(path + "/end", null);
+        using var anonymous = host.Connect();
+        using var deniedJoin = await anonymous.PostAsync(path + "/join", null);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedStart.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, deniedEnd.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, deniedJoin.StatusCode);
+    }
+
+    [Fact]
     public async Task UnexpectedFailuresReturnSanitizedProblemDetails()
     {
         await using var host = new MemoryApiHost();

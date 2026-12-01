@@ -16,12 +16,15 @@ public class LessonAddRequest
     [MinLength(1)]
     public List<int> StudentIds { get; set; } = [];
 
+    public bool LiveEnabled { get; set; }
+
     public Lesson ToLesson(int teacherId)
     {
         return new Lesson
         {
             DurationMinutes = DurationMinutes,
             Topic = Topic,
+            LiveEnabled = LiveEnabled,
             StartsAt = StartsAt!.Value,
             TeacherId = teacherId
         };

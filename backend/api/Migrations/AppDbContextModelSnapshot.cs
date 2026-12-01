@@ -157,6 +157,9 @@ namespace api.Migrations
                     b.Property<int>("DurationMinutes")
                         .HasColumnType("int");
 
+                    b.Property<bool>("LiveEnabled")
+                        .HasColumnType("bit");
+
                     b.Property<DateTime>("StartsAt")
                         .HasColumnType("datetime2");
 
@@ -431,6 +434,63 @@ namespace api.Migrations
                         .IsUnique();
 
                     b.ToTable("Payments");
+                });
+
+            modelBuilder.Entity("PolskiYol.Features.LiveLessons.LiveLessonCleanup", b =>
+                {
+                    b.Property<string>("SessionId")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
+
+                    b.Property<int>("LessonId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("RetryAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("SessionId");
+
+                    b.HasIndex("LessonId");
+
+                    b.HasIndex("RetryAt");
+
+                    b.ToTable("LiveLessonCleanup", (string)null);
+                });
+
+            modelBuilder.Entity("PolskiYol.Features.LiveLessons.LiveLessonRoom", b =>
+                {
+                    b.Property<int>("LessonId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("ClosesAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("RoomKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("SessionId")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)");
+
+                    b.Property<int>("State")
+                        .HasColumnType("int");
+
+                    b.HasKey("LessonId");
+
+                    b.HasIndex("RoomKey")
+                        .IsUnique();
+
+                    b.HasIndex("State", "ClosesAt");
+
+                    b.ToTable("LiveLessonRooms", (string)null);
                 });
 
             modelBuilder.Entity("RefreshToken", b =>
@@ -712,6 +772,24 @@ namespace api.Migrations
                     b.Navigation("Student");
 
                     b.Navigation("Teacher");
+                });
+
+            modelBuilder.Entity("PolskiYol.Features.LiveLessons.LiveLessonCleanup", b =>
+                {
+                    b.HasOne("PolskiYol.Features.LiveLessons.LiveLessonRoom", null)
+                        .WithMany()
+                        .HasForeignKey("LessonId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("PolskiYol.Features.LiveLessons.LiveLessonRoom", b =>
+                {
+                    b.HasOne("Lesson", null)
+                        .WithOne()
+                        .HasForeignKey("PolskiYol.Features.LiveLessons.LiveLessonRoom", "LessonId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RefreshToken", b =>

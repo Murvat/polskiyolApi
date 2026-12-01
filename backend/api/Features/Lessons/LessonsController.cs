@@ -81,6 +81,9 @@ public class LessonsController : ControllerBase
 
         var studentIds = lesson.StudentIds.Distinct().ToList();
 
+        if (lesson.LiveEnabled && (studentIds.Count > 5 || lesson.StartsAt?.Kind != DateTimeKind.Utc))
+            return BadRequest("Live lessons require one to five students and a UTC start time ending in Z.");
+
         var students = await LessonService.EligibleStudents(_data.Query<Student>(track: true), studentIds, teacher.Id)
             .ToListAsync(cancellationToken);
 

@@ -11,6 +11,7 @@ using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using PolskiYol.Features.Materials;
+using PolskiYol.Features.LiveLessons;
 using PolskiYol.Configuration;
 using PolskiYol.Services;
 using PolskiYol.Features.Realtime;
@@ -132,6 +133,12 @@ builder.Services.AddOptions<JwtOptions>()
     }, "JWT signing key must contain at least 256 bits encoded in Base64.")
     .ValidateOnStart();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddOptions<LiveLessonOptions>().BindConfiguration("LiveLessons");
+builder.Services.AddHttpClient("ZoomVideo", client => client.Timeout = TimeSpan.FromSeconds(10))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddSingleton<ILiveVideoProvider, ZoomVideoProvider>();
+builder.Services.AddScoped<LiveLessonService>();
+builder.Services.AddHostedService<LiveLessonCleanupWorker>();
 builder.Services.AddScoped<IAccountAccess, AccountAccess>();
 builder.Services.AddScoped<IRefreshTokenStore, RefreshTokenStore>();
 builder.Services.AddScoped<RefreshTokenService>();

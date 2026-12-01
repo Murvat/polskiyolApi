@@ -1,3 +1,4 @@
+using PolskiYol.Features.LiveLessons;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
@@ -22,6 +23,20 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<LiveLessonRoom>(room =>
+        {
+            room.ToTable("LiveLessonRooms");
+            room.HasIndex(r => r.RoomKey).IsUnique();
+            room.HasIndex(r => new { r.State, r.ClosesAt });
+            room.HasOne<Lesson>().WithOne().HasForeignKey<LiveLessonRoom>(r => r.LessonId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+        modelBuilder.Entity<LiveLessonCleanup>(cleanup =>
+        {
+            cleanup.ToTable("LiveLessonCleanup");
+            cleanup.HasIndex(c => c.RetryAt);
+            cleanup.HasOne<LiveLessonRoom>().WithMany().HasForeignKey(c => c.LessonId);
+        });
 
         modelBuilder.ApplyConfigurationsFromAssembly(
             typeof(AppDbContext).Assembly);
