@@ -12,7 +12,7 @@ public static class PaymentService
         if (principal.IsInRole("Teacher"))
         {
             return query.Where(
-                p => p.Teacher.UserId == currentUserId && p.Student.TeacherId == p.TeacherId);
+                p => p.Teacher.UserId == currentUserId);
         }
 
         if (principal.IsInRole("Student"))

@@ -203,6 +203,16 @@ public sealed class FeatureServiceTests
     }
 
     [Fact]
+    public void WarsawLessonWeekUsesLocalMidnightAcrossDaylightSaving()
+    {
+        var (start, end) = LessonService.GetWarsawWeekUtc(new DateTime(2026, 3, 29, 21, 59, 0, DateTimeKind.Utc));
+
+        Assert.Equal(new DateTime(2026, 3, 22, 23, 0, 0, DateTimeKind.Utc), start);
+        Assert.Equal(new DateTime(2026, 3, 29, 22, 0, 0, DateTimeKind.Utc), end);
+        Assert.Equal(end, LessonService.GetWarsawWeekUtc(end).Start);
+    }
+
+    [Fact]
     public void PaymentsValidatePrecisionAndCalculateStatusAndTotals()
     {
         var today = DateOnly.FromDateTime(Now);

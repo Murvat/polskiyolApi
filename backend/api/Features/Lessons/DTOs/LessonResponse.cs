@@ -8,7 +8,9 @@ public class LessonResponse
     public bool LiveEnabled { get; set; }
     public int TeacherId { get; set; }
 
-    public static LessonResponse FromLesson(Lesson lesson)
+    public List<int>? StudentIds { get; set; }
+
+    public static LessonResponse FromLesson(Lesson lesson, bool includeRoster = false)
     {
         return new LessonResponse
         {
@@ -17,6 +19,7 @@ public class LessonResponse
             StartsAt = lesson.LiveEnabled ? DateTime.SpecifyKind(lesson.StartsAt, DateTimeKind.Utc) : lesson.StartsAt,
             LiveEnabled = lesson.LiveEnabled,
             TeacherId = lesson.TeacherId,
+            StudentIds = includeRoster ? lesson.Students.Select(student => student.Id).ToList() : null,
             DurationMinutes = lesson.DurationMinutes
         };
     }

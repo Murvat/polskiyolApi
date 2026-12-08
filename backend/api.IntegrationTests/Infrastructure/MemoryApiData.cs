@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore.Storage;
 using PolskiYol.Data;
 
 namespace PolskiYol.Tests.Infrastructure;
@@ -6,6 +7,9 @@ internal sealed class MemoryApiData : IApiData
 {
     private readonly Dictionary<Type, object> _tables = new();
     private int _nextId;
+
+    public Task<IDbContextTransaction> BeginSerializableAsync(CancellationToken ct) =>
+        Task.FromResult<IDbContextTransaction>(new MemoryTransaction());
 
     public List<T> Rows<T>() where T : class
     {

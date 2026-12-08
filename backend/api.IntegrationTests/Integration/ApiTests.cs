@@ -37,6 +37,45 @@ public sealed class ApiTests(ApiFixture fixture) : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public async Task LegacyMigrationPreservesProfilesAndPayments()
+    {
+        await using var database = fixture.CreateDatabase($"PolskiYolLegacy_{Guid.NewGuid():N}");
+
+        try
+        {
+            await database.Database.GetService<IMigrator>().MigrateAsync("20261005162439_InitialCreate");
+            await database.Database.ExecuteSqlRawAsync("""
+                INSERT INTO Teachers (FirstName, LastName, PhoneNumber) VALUES ('Legacy', 'Teacher', '123');
+                DECLARE @teacher int = SCOPE_IDENTITY();
+                INSERT INTO Students (FirstName, LastName, PhoneNumber, TeacherId)
+                    VALUES ('Legacy', 'Student', '456', @teacher), ('Other', 'Student', '789', @teacher);
+                INSERT INTO Payments (TeacherId, StudentId, CreatedAt, [Year], [Month], ExpectedAmount, [Status])
+                    SELECT @teacher, Id, '2024-02-01', 2024, 2, 100, 0 FROM Students;
+                """);
+
+            await database.Database.MigrateAsync();
+
+            var teacher = await database.Teachers.Include(t => t.User).SingleAsync();
+            var students = await database.Students.Include(s => s.User).ToListAsync();
+            Assert.Equal(2, students.Count);
+            Assert.Equal(3, students.Select(s => s.UserId).Append(teacher.UserId).Distinct().Count());
+            Assert.Null(teacher.User.PasswordHash);
+            Assert.All(students, student =>
+            {
+                Assert.Equal(teacher.Id, student.TeacherId);
+                Assert.Null(student.User.PasswordHash);
+            });
+            var payments = await database.Payments.ToListAsync();
+            Assert.Equal(2, payments.Count);
+            Assert.All(payments, payment => Assert.Equal(new DateOnly(2024, 2, 29), payment.DueDate));
+        }
+        finally
+        {
+            await database.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
     public async Task OnlyAdminsCanAssignAndOnlyCurrentParticipantsCanUseTheConversation()
     {
         using var admin = fixture.CreateClient();

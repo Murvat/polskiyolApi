@@ -19,22 +19,27 @@ public class LessonsController : ControllerBase
 
     [HttpGet]
     public async Task<ActionResult<List<LessonResponse>>> GetLessons(
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, [FromQuery] bool all = false)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
 
         if (!Guid.TryParse(userId, out Guid currentUserId))
             return Unauthorized();
 
-        var (weekStart, weekEnd) = LessonService.GetWeek(DateTime.Today);
+        var query = GetAccessibleLessons(currentUserId);
+        if (!all)
+        {
+            var (utcStart, utcEnd) = LessonService.GetWarsawWeekUtc(DateTime.UtcNow);
+            query = query.Where(l => l.StartsAt >= utcStart && l.StartsAt < utcEnd);
+        }
 
-        var lessons = await GetAccessibleLessons(currentUserId)
-            .Where(l => l.StartsAt >= weekStart && l.StartsAt < weekEnd)
+        var lessons = await query
+            .Include(l => l.Students)
             .OrderBy(l => l.StartsAt)
             .ToListAsync(cancellationToken);
 
         var response = lessons
-            .Select(LessonResponse.FromLesson)
+            .Select(lesson => LessonResponse.FromLesson(lesson, User.IsInRole("Teacher")))
             .ToList();
 
         return Ok(response);
@@ -50,12 +55,13 @@ public class LessonsController : ControllerBase
             return Unauthorized();
 
         var lesson = await GetAccessibleLessons(currentUserId)
+            .Include(l => l.Students)
             .SingleOrDefaultAsync(l => l.Id == id, cancellationToken);
 
         if (lesson is null)
             return NotFound();
 
-        return Ok(LessonResponse.FromLesson(lesson));
+        return Ok(LessonResponse.FromLesson(lesson, User.IsInRole("Teacher")));
     }
 
     [Authorize(Roles = "Teacher")]
@@ -101,7 +107,7 @@ public class LessonsController : ControllerBase
         return CreatedAtAction(
             nameof(GetLesson),
             new { id = newLesson.Id },
-            LessonResponse.FromLesson(newLesson));
+            LessonResponse.FromLesson(newLesson, includeRoster: true));
     }
 
     private IQueryable<Lesson> GetAccessibleLessons(Guid currentUserId) =>

@@ -199,13 +199,18 @@ public sealed partial class OfflineApiTests
         await using var host = new MemoryApiHost();
         using var classroom = await Classroom.Create(host);
         var student = (await classroom.Student.GetFromJsonAsync<StudentResponse>("/api/students/me"))!;
-        var lesson = new { durationMinutes = 45, topic = "Topic", startsAt = DateTime.Now, studentIds = new[] { student.Id } };
+        var lesson = new { durationMinutes = 45, topic = "Topic", startsAt = DateTime.UtcNow.AddYears(2), studentIds = new[] { student.Id } };
 
         using var badTeacher = await classroom.OtherTeacher.PostAsJsonAsync("/api/lessons", lesson);
         Assert.Equal(HttpStatusCode.BadRequest, badTeacher.StatusCode);
         using var createdLesson = await classroom.Teacher.PostAsJsonAsync("/api/lessons", lesson);
         Assert.Equal(HttpStatusCode.Created, createdLesson.StatusCode);
         var item = await Read<LessonResponse>(createdLesson);
+        Assert.Empty((await classroom.Teacher.GetFromJsonAsync<LessonResponse[]>("/api/lessons"))!);
+        var futureLessons = await classroom.Teacher.GetFromJsonAsync<LessonResponse[]>("/api/lessons?all=true");
+        Assert.Equal(student.Id, Assert.Single(Assert.Single(futureLessons!).StudentIds!));
+        var studentLessons = await classroom.Student.GetFromJsonAsync<LessonResponse[]>("/api/lessons?all=true");
+        Assert.Null(Assert.Single(studentLessons!).StudentIds);
         var lessonUrl = $"/api/lessons/{item.Id}";
         using var allowed = await classroom.Student.GetAsync(lessonUrl);
         using var denied = await classroom.OtherTeacher.GetAsync(lessonUrl);
@@ -218,6 +223,11 @@ public sealed partial class OfflineApiTests
         var paymentItem = await Read<PaymentResponse>(created);
         using var duplicate = await classroom.Teacher.PostAsJsonAsync("/api/payments", payment);
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        await classroom.Assign(Classroom.OtherTeacherEmail);
+        var history = await classroom.Teacher.GetFromJsonAsync<PaymentResponse[]>("/api/payments?all=true");
+        Assert.Equal(paymentItem.Id, Assert.Single(history!).Id);
+        using var unrelatedPayment = await classroom.OtherTeacher.PatchAsync($"/api/payments/{paymentItem.Id}/paid", null);
+        Assert.Equal(HttpStatusCode.NotFound, unrelatedPayment.StatusCode);
         using var paid = await classroom.Teacher.PatchAsync($"/api/payments/{paymentItem.Id}/paid", null);
         Assert.Equal(HttpStatusCode.NoContent, paid.StatusCode);
         var summary = await classroom.Student.GetFromJsonAsync<PaymentSummaryResponse>("/api/payments/summary?year=2026&month=11");

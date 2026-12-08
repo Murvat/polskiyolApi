@@ -29,14 +29,14 @@ public class PaymentsController : ControllerBase
         [FromQuery] int? month,
         [FromQuery] PaymentStatus? status,
         [FromQuery] int? studentId,
-        CancellationToken ct)
+        CancellationToken ct, [FromQuery] bool all = false)
     {
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
 
         if (!Guid.TryParse(userId, out Guid currentUserId))
             return Unauthorized();
 
-        if (!PaymentService.ValidPeriod(year, month))
+        if (all ? year != 0 || month.HasValue : !PaymentService.ValidPeriod(year, month))
             return BadRequest("Invalid year or month.");
 
         if (status.HasValue && !Enum.IsDefined(status.Value))
@@ -47,7 +47,7 @@ public class PaymentsController : ControllerBase
 
         var today = Today();
 
-        var query = PeriodQuery(currentUserId, year, month);
+        var query = all ? GetAccessiblePayments(currentUserId) : PeriodQuery(currentUserId, year, month);
 
         if (studentId.HasValue)
         {
@@ -225,7 +225,7 @@ public class PaymentsController : ControllerBase
         var payment = await _data.Query<Payment>(track: true)
             .SingleOrDefaultAsync(p =>
                 p.Id == id &&
-                p.Teacher.UserId == currentUserId && p.Student.TeacherId == p.TeacherId, ct);
+                p.Teacher.UserId == currentUserId, ct);
 
         if (payment is null)
             return NotFound();

@@ -20,7 +20,6 @@ using PolskiYol.Data;
 var builder = WebApplication.CreateBuilder(args);
 
 // Controllers and OpenAPI
-builder.Services.AddOpenApi();
 builder.Services.AddControllers();
 builder.Services.AddSignalR();
 // Browser WebSocket requests carry the bearer token in the hub query string.

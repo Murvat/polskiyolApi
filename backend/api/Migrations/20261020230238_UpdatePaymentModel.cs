@@ -11,6 +11,13 @@ namespace api.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            migrationBuilder.Sql("""
+                IF EXISTS (SELECT 1 FROM dbo.Payments WHERE [Year] NOT BETWEEN 1 AND 9999 OR [Month] NOT BETWEEN 1 AND 12)
+                    THROW 51000, 'Correct invalid legacy payment periods before migrating.', 1;
+                IF EXISTS (SELECT 1 FROM dbo.Payments GROUP BY StudentId, [Year], [Month] HAVING COUNT(*) > 1)
+                    THROW 51001, 'Reconcile duplicate legacy payments before migrating.', 1;
+                """);
+
             migrationBuilder.DropIndex(
                 name: "IX_Payments_StudentId",
                 table: "Payments");
@@ -25,6 +32,10 @@ namespace api.Migrations
                 type: "date",
                 nullable: false,
                 defaultValue: new DateOnly(1, 1, 1));
+
+            migrationBuilder.Sql("""
+                UPDATE dbo.Payments SET DueDate = EOMONTH(DATEFROMPARTS([Year], [Month], 1));
+                """);
 
             migrationBuilder.CreateIndex(
                 name: "IX_Payments_StudentId_Year_Month",

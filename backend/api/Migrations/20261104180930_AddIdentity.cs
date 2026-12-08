@@ -170,6 +170,18 @@ namespace api.Migrations
                         onDelete: ReferentialAction.Cascade);
                 });
 
+            // Legacy profiles have no verified account details. Preserve each profile with a credentialless user.
+            migrationBuilder.Sql("""
+                UPDATE dbo.Teachers SET UserId = NEWID();
+                UPDATE dbo.Students SET UserId = NEWID();
+
+                INSERT INTO dbo.AspNetUsers
+                    (Id, EmailConfirmed, PhoneNumberConfirmed, TwoFactorEnabled, LockoutEnabled, AccessFailedCount)
+                SELECT UserId, 0, 0, 0, 1, 0 FROM dbo.Teachers
+                UNION ALL
+                SELECT UserId, 0, 0, 0, 1, 0 FROM dbo.Students;
+                """);
+
             migrationBuilder.CreateIndex(
                 name: "IX_Teachers_UserId",
                 table: "Teachers",

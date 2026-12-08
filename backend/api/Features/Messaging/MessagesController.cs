@@ -104,6 +104,7 @@ public class MessagesController : ControllerBase
         if (!User.IsInRole("Teacher") && !User.IsInRole("Student"))
             return Forbid();
 
+        await using var transaction = await _data.BeginSerializableAsync(ct);
         bool isParticipant = await GetAccessibleConversations(currentUserId)
             .AnyAsync(c => c.Id == conversationId, ct);
 
@@ -117,6 +118,7 @@ public class MessagesController : ControllerBase
         _data.Add(message);
 
         await _data.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
         var response = MessageResponse.FromMessage(message);
         await _notifications.MessageCreatedAsync(response);
 
