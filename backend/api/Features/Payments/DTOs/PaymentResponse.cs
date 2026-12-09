@@ -45,7 +45,7 @@ public class PaymentResponse
             Month = payment.Month,
             ExpectedAmount = payment.ExpectedAmount,
             DueDate = payment.DueDate,
-            PaidAt = payment.PaidAt,
+            PaidAt = payment.PaidAt is { } paidAt ? DateTime.SpecifyKind(paidAt, DateTimeKind.Utc) : null,
             Status = GetStatus(payment, today)
         };
     }

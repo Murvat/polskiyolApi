@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using PolskiYol.Data;
 using PolskiYol.Features.Realtime;
 using PolskiYol.Tests.Infrastructure;
@@ -25,9 +26,9 @@ public sealed partial class OfflineApiTests
         await using var student = ConnectHub(host, classroom.Student);
         await using var teacher = ConnectHub(host, classroom.Teacher);
         await using var outsider = ConnectHub(host, classroom.OtherTeacher);
-        var studentEvents = Listen<MessageResponse>(student, "MessageCreated");
-        var teacherEvents = Listen<MessageResponse>(teacher, "MessageCreated");
-        var outsiderEvents = Listen<MessageResponse>(outsider, "MessageCreated");
+        var studentEvents = Listen(student, "MessageCreated");
+        var teacherEvents = Listen(teacher, "MessageCreated");
+        var outsiderEvents = Listen(outsider, "MessageCreated");
         await Task.WhenAll(student.StartAsync(), teacher.StartAsync(), outsider.StartAsync());
 
         await Assert.ThrowsAsync<HubException>(() => outsider.InvokeAsync("JoinConversation", conversation.Id));
@@ -36,9 +37,8 @@ public sealed partial class OfflineApiTests
 
         using var first = await classroom.Student.PostAsJsonAsync(messages, new { content = "Live" });
         Assert.Equal(HttpStatusCode.Created, first.StatusCode);
-        var message = await Read<MessageResponse>(first);
-        Assert.Equal(message.Id, (await Next(studentEvents)).Id);
-        Assert.Equal(message.Id, (await Next(teacherEvents)).Id);
+        await Next(studentEvents);
+        await Next(teacherEvents);
         await ExpectNoEvent(outsiderEvents);
 
         await teacher.InvokeAsync("LeaveConversation", conversation.Id);
@@ -52,7 +52,9 @@ public sealed partial class OfflineApiTests
 
         using var resumed = await classroom.Student.PostAsJsonAsync(messages, new { content = "Resumed" });
         Assert.Equal(HttpStatusCode.Created, resumed.StatusCode);
-        Assert.Equal("Resumed", (await Next(teacherEvents)).Content);
+        await Next(teacherEvents);
+        var latest = await classroom.Teacher.GetFromJsonAsync<MessageResponse[]>(messages + "?limit=1");
+        Assert.Equal("Resumed", Assert.Single(latest!).Content);
     }
 
     [Fact]
@@ -107,7 +109,7 @@ public sealed partial class OfflineApiTests
         Assert.Equal(HttpStatusCode.Unauthorized, negotiate.StatusCode);
 
         await using var student = ConnectHub(host, classroom.Student);
-        var events = Listen<MessageResponse>(student, "MessageCreated");
+        var events = Listen(student, "MessageCreated");
         await student.StartAsync();
         var conversation = Assert.Single((await classroom.Student.GetFromJsonAsync<ConversationResponse[]>("/api/conversations"))!);
         await student.InvokeAsync("JoinConversation", conversation.Id);
@@ -117,6 +119,70 @@ public sealed partial class OfflineApiTests
         using var failed = await classroom.Student.PostAsJsonAsync($"/api/conversations/{conversation.Id}/messages", new { content = "Failed" });
         Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
         await ExpectNoEvent(events);
+    }
+
+    [Fact]
+    public async Task ReassignmentDuringPublishCannotExposeMessageContent()
+    {
+        await using var host = new MemoryApiHost(services =>
+            services.AddSingleton<HubLifetimeManager<MessagingHub>, PausedMessageDelivery>());
+        using var classroom = await Classroom.Create(host);
+        var conversation = Assert.Single((await classroom.Student.GetFromJsonAsync<ConversationResponse[]>("/api/conversations"))!);
+        var messages = $"/api/conversations/{conversation.Id}/messages";
+        var delivery = Assert.IsType<PausedMessageDelivery>(host.Services.GetRequiredService<HubLifetimeManager<MessagingHub>>());
+
+        await using var teacher = ConnectHub(host, classroom.Teacher);
+        await teacher.StartAsync();
+        await teacher.InvokeAsync("JoinConversation", conversation.Id);
+        var events = Listen(teacher, "MessageCreated");
+
+        var send = classroom.Student.PostAsJsonAsync(messages, new { content = "Confidential" });
+        try
+        {
+            var payload = await delivery.Publishing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await classroom.Assign(Classroom.OtherTeacherEmail);
+            Assert.Empty(payload);
+            using var denied = await classroom.Teacher.GetAsync(messages);
+            Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+            await Assert.ThrowsAsync<HubException>(() => teacher.InvokeAsync("JoinConversation", conversation.Id));
+        }
+        finally
+        {
+            delivery.Resume.TrySetResult();
+        }
+
+        using var sent = await send;
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        await Next(events);
+        var message = await Read<MessageResponse>(sent);
+        using var deniedById = await classroom.Teacher.GetAsync($"{messages}/{message.Id}");
+        Assert.Equal(HttpStatusCode.NotFound, deniedById.StatusCode);
+    }
+
+    private sealed class PausedMessageDelivery(ILogger<DefaultHubLifetimeManager<MessagingHub>> logger)
+        : DefaultHubLifetimeManager<MessagingHub>(logger)
+    {
+        public TaskCompletionSource<object?[]> Publishing { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async Task SendGroupsAsync(IReadOnlyList<string> groupNames, string methodName,
+            object?[] args, CancellationToken cancellationToken = default)
+        {
+            if (methodName == "MessageCreated")
+            {
+                Publishing.TrySetResult(args);
+                await Resume.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            }
+
+            await base.SendGroupsAsync(groupNames, methodName, args, cancellationToken);
+        }
+    }
+
+    private static ChannelReader<bool> Listen(HubConnection connection, string eventName)
+    {
+        var events = Channel.CreateUnbounded<bool>();
+        connection.On(eventName, () => { events.Writer.TryWrite(true); });
+        return events.Reader;
     }
 
     private static HubConnection ConnectHub(MemoryApiHost host, HttpClient authenticated)

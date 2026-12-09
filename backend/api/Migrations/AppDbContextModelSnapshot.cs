@@ -411,6 +411,7 @@ namespace api.Migrations
                         .HasColumnType("int");
 
                     b.Property<DateTime?>("PaidAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("datetime2");
 
                     b.Property<string>("PaymentProofStorageKey")

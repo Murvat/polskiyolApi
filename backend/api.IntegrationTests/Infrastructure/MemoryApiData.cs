@@ -11,6 +11,9 @@ internal sealed class MemoryApiData : IApiData
     public Task<IDbContextTransaction> BeginSerializableAsync(CancellationToken ct) =>
         Task.FromResult<IDbContextTransaction>(new MemoryTransaction());
 
+    public Task<IDbContextTransaction> BeginRepeatableReadAsync(CancellationToken ct) =>
+        Task.FromResult<IDbContextTransaction>(new MemoryTransaction());
+
     public List<T> Rows<T>() where T : class
     {
         if (!_tables.TryGetValue(typeof(T), out var rows))

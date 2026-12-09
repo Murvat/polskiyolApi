@@ -8,6 +8,8 @@ public class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         builder.Property(p => p.ExpectedAmount)
             .HasPrecision(18, 2);
 
+        builder.Property(p => p.PaidAt).IsConcurrencyToken();
+
         builder.Property(p => p.PaymentProofStorageKey)
             .HasMaxLength(500);
 

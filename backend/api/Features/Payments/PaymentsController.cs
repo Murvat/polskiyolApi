@@ -15,10 +15,12 @@ public class PaymentsController : ControllerBase
     private const string DuplicatePaymentMessage = "Payment for this month already exists.";
 
     private readonly IApiData _data;
+    private readonly TimeProvider _clock;
 
-    public PaymentsController(IApiData data)
+    public PaymentsController(IApiData data, TimeProvider clock)
     {
         _data = data;
+        _clock = clock;
     }
 
     // GET /api/payments?year=2026&month=10
@@ -166,6 +168,9 @@ public class PaymentsController : ControllerBase
         if (teacher is null)
             return Forbid();
 
+        // Keep the assignment stable through the insert. The unique index arbitrates
+        // concurrent inserts without taking a serializable range lock for a missing payment.
+        await using var transaction = await _data.BeginRepeatableReadAsync(ct);
         var student = await _data.Query<Student>(track: true)
             .SingleOrDefaultAsync(s =>
                 s.Id == request.StudentId &&
@@ -188,7 +193,7 @@ public class PaymentsController : ControllerBase
             Month = request.Month,
             ExpectedAmount = request.ExpectedAmount,
             DueDate = request.DueDate,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = _clock.GetUtcNow().UtcDateTime
         };
 
         _data.Add(payment);
@@ -196,6 +201,7 @@ public class PaymentsController : ControllerBase
         try
         {
             await _data.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
         }
         catch (DbUpdateException ex) when (
             ex.InnerException is SqlException { Number: 2601 } sqlException &&
@@ -230,8 +236,20 @@ public class PaymentsController : ControllerBase
         if (payment is null)
             return NotFound();
 
-        if (PaymentService.MarkPaid(payment, DateTime.UtcNow))
+        if (!PaymentService.MarkPaid(payment, _clock.GetUtcNow().UtcDateTime))
+            return NoContent();
+
+        try
+        {
             await _data.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            var alreadyPaid = await _data.Query<Payment>().AnyAsync(p =>
+                p.Id == id && p.Teacher.UserId == currentUserId && p.PaidAt != null, ct);
+            if (!alreadyPaid)
+                return NotFound();
+        }
 
         return NoContent();
     }
@@ -256,13 +274,13 @@ public class PaymentsController : ControllerBase
         return query;
     }
 
-    private static DateOnly Today()
+    private DateOnly Today()
     {
         var timeZone = TimeZoneInfo.FindSystemTimeZoneById(
             "Europe/Warsaw");
 
         var localTime = TimeZoneInfo.ConvertTimeFromUtc(
-            DateTime.UtcNow, timeZone);
+            _clock.GetUtcNow().UtcDateTime, timeZone);
 
         return DateOnly.FromDateTime(localTime);
     }

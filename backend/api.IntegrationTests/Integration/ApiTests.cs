@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using PolskiYol.DTOs;
@@ -158,6 +159,103 @@ public sealed class ApiTests(ApiFixture fixture) : IClassFixture<ApiFixture>
         list.EnsureSuccessStatusCode();
         Assert.Single((await list.Content.ReadFromJsonAsync<PaymentResponse[]>())!);
     }
+
+    [Fact]
+    public async Task PaymentCreationKeepsTheAssignmentStableUntilCommit()
+    {
+        using var admin = fixture.CreateClient();
+        using var student = fixture.CreateClient();
+        using var teacher = fixture.CreateClient();
+        using var nextTeacher = fixture.CreateClient();
+        await SignIn(admin, ApiFixture.AdminEmail);
+        var studentEmail = await RegisterAndSignIn(student, "student");
+        var teacherEmail = await RegisterAndSignIn(teacher, "teacher");
+        var nextTeacherEmail = await RegisterAndSignIn(nextTeacher, "teacher");
+        await AssignTeacher(admin, studentEmail, teacherEmail);
+        var studentId = (await GetStudent(student)).Id;
+
+        var (reached, resume) = fixture.PauseNextPaymentInsert();
+        var creation = teacher.PostAsJsonAsync("/api/payments", PaymentRequest(studentId, 11));
+        try
+        {
+            await reached.WaitAsync(TimeSpan.FromSeconds(10));
+            await using var database = fixture.OpenApiDatabase();
+            await database.Database.OpenConnectionAsync();
+            await database.Database.ExecuteSqlRawAsync("SET LOCK_TIMEOUT 500;");
+            var error = await Assert.ThrowsAsync<SqlException>(() =>
+                database.Students.Where(s => s.Id == studentId)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.TeacherId, (int?)null)));
+            Assert.Equal(1222, error.Number);
+        }
+        finally
+        {
+            resume.TrySetResult();
+        }
+
+        using var created = await creation;
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var payment = (await created.Content.ReadFromJsonAsync<PaymentResponse>())!;
+        await AssignTeacher(admin, studentEmail, nextTeacherEmail);
+
+        using var denied = await teacher.PostAsJsonAsync("/api/payments", PaymentRequest(studentId, 12));
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        using var conflict = await nextTeacher.PostAsJsonAsync("/api/payments", PaymentRequest(studentId, 11));
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        const decimal maximumAmount = 999999999.99m;
+        using var nextMonth = await nextTeacher.PostAsJsonAsync("/api/payments", PaymentRequest(studentId, 12, maximumAmount));
+        Assert.Equal(HttpStatusCode.Created, nextMonth.StatusCode);
+        var december = await student.GetFromJsonAsync<PaymentResponse[]>("/api/payments?year=2026&month=12");
+        Assert.Equal(maximumAmount, Assert.Single(december!).ExpectedAmount);
+
+        using var historical = await teacher.GetAsync($"/api/payments/{payment.Id}");
+        using var incomingRead = await nextTeacher.GetAsync($"/api/payments/{payment.Id}");
+        Assert.Equal(HttpStatusCode.OK, historical.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, incomingRead.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConcurrentPaymentCompletionPreservesTheFirstCommittedTimestamp()
+    {
+        using var admin = fixture.CreateClient();
+        using var student = fixture.CreateClient();
+        using var teacher = fixture.CreateClient();
+        await SignIn(admin, ApiFixture.AdminEmail);
+        var studentEmail = await RegisterAndSignIn(student, "student");
+        var teacherEmail = await RegisterAndSignIn(teacher, "teacher");
+        await AssignTeacher(admin, studentEmail, teacherEmail);
+
+        using var created = await teacher.PostAsJsonAsync("/api/payments", PaymentRequest((await GetStudent(student)).Id, 11));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var payment = (await created.Content.ReadFromJsonAsync<PaymentResponse>())!;
+        var resource = $"/api/payments/{payment.Id}";
+
+        var (reached, resume) = fixture.PauseNextPaymentCompletion();
+        var paused = teacher.PatchAsync(resource + "/paid", null);
+        DateTime? firstTimestamp;
+        try
+        {
+            await reached.WaitAsync(TimeSpan.FromSeconds(10));
+            using var winner = await teacher.PatchAsync(resource + "/paid", null);
+            Assert.Equal(HttpStatusCode.NoContent, winner.StatusCode);
+            var first = (await teacher.GetFromJsonAsync<PaymentResponse>(resource))!;
+            firstTimestamp = first.PaidAt;
+            Assert.NotNull(firstTimestamp);
+            Assert.Equal(DateTimeKind.Utc, firstTimestamp.Value.Kind);
+        }
+        finally
+        {
+            resume.TrySetResult();
+        }
+
+        using var loser = await paused;
+        Assert.Equal(HttpStatusCode.NoContent, loser.StatusCode);
+        using var retry = await teacher.PatchAsync(resource + "/paid", null);
+        Assert.Equal(HttpStatusCode.NoContent, retry.StatusCode);
+        Assert.Equal(firstTimestamp, (await teacher.GetFromJsonAsync<PaymentResponse>(resource))!.PaidAt);
+    }
+
+    private static object PaymentRequest(int studentId, int month, decimal expectedAmount = 100.25m) =>
+        new { studentId, year = 2026, month, expectedAmount, dueDate = new DateOnly(2026, month, 20) };
 
     [Fact]
     public async Task RefreshRotatesTheCookieAndReuseRevokesTheReplacement()

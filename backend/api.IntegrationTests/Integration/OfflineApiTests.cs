@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using PolskiYol.DTOs;
 using PolskiYol.Tests.Infrastructure;
 using Xunit;
@@ -380,6 +382,81 @@ public sealed partial class OfflineApiTests
         var restored = await classroom.Student.GetFromJsonAsync<MessageResponse>(oldMessages + $"/{message.Id}");
         Assert.NotNull(restored);
         Assert.Equal("Saved history", restored.Content);
+    }
+
+    [Fact]
+    public async Task SummaryForAnEmptyPeriodReturnsAllZeroes()
+    {
+        await using var host = new MemoryApiHost();
+        using var classroom = await Classroom.Create(host);
+        var summary = await classroom.Teacher.GetFromJsonAsync<PaymentSummaryResponse>("/api/payments/summary?year=2026&month=11");
+
+        Assert.NotNull(summary);
+        Assert.Equal(0m, summary.TotalExpected);
+        Assert.Equal(0m, summary.TotalPaid);
+        Assert.Equal(0m, summary.TotalOutstanding);
+        Assert.Equal(0m, summary.TotalDelayed);
+        Assert.Equal(0, summary.PaidCount);
+        Assert.Equal(0, summary.DueCount);
+        Assert.Equal(0, summary.DelayedCount);
+    }
+
+    [Theory]
+    [InlineData("2026-03-28T22:59:59Z", "2026-03-28", PaymentStatus.Due)]
+    [InlineData("2026-03-28T23:00:00Z", "2026-03-28", PaymentStatus.Delayed)]
+    [InlineData("2026-03-29T00:59:59Z", "2026-03-29", PaymentStatus.Due)]
+    [InlineData("2026-03-29T01:00:00Z", "2026-03-29", PaymentStatus.Due)]
+    [InlineData("2026-03-29T22:00:00Z", "2026-03-29", PaymentStatus.Delayed)]
+    [InlineData("2026-10-25T00:59:59Z", "2026-10-25", PaymentStatus.Due)]
+    [InlineData("2026-10-25T01:00:00Z", "2026-10-25", PaymentStatus.Due)]
+    [InlineData("2026-10-25T23:00:00Z", "2026-10-25", PaymentStatus.Delayed)]
+    public async Task PaymentStatusUsesTheWarsawBusinessDate(string utcNow, string dueDate, PaymentStatus status)
+    {
+        var clock = new PaymentClock();
+        await using var host = new MemoryApiHost(services => services.AddSingleton<TimeProvider>(clock));
+        using var classroom = await Classroom.Create(host);
+        var student = (await classroom.Student.GetFromJsonAsync<StudentResponse>("/api/students/me"))!;
+        clock.UtcNow = DateTimeOffset.Parse(utcNow, CultureInfo.InvariantCulture);
+        var request = new { studentId = student.Id, year = 2026, month = 3, expectedAmount = 10m, dueDate };
+
+        using var created = await classroom.Teacher.PostAsJsonAsync("/api/payments", request);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal(status, (await Read<PaymentResponse>(created)).Status);
+        var matches = await classroom.Teacher.GetFromJsonAsync<PaymentResponse[]>($"/api/payments?year=2026&status={status}");
+        Assert.Single(matches!);
+        var summary = await classroom.Student.GetFromJsonAsync<PaymentSummaryResponse>("/api/payments/summary?year=2026");
+        Assert.NotNull(summary);
+        Assert.Equal(status == PaymentStatus.Due ? 1 : 0, summary.DueCount);
+        Assert.Equal(status == PaymentStatus.Delayed ? 1 : 0, summary.DelayedCount);
+    }
+
+    [Theory]
+    [InlineData("0.001", false)]
+    [InlineData("0.011", false)]
+    [InlineData("0", false)]
+    [InlineData("-0.01", false)]
+    [InlineData("999999999.99", true)]
+    [InlineData("1000000000.00", false)]
+    [InlineData("10000000000000000.00", false)]
+    public async Task PaymentCreationEnforcesTheAmountRangeAndScale(string amount, bool valid)
+    {
+        await using var host = new MemoryApiHost();
+        using var classroom = await Classroom.Create(host);
+        var student = (await classroom.Student.GetFromJsonAsync<StudentResponse>("/api/students/me"))!;
+        var request = new
+        {
+            studentId = student.Id, year = 2026, month = 11,
+            expectedAmount = decimal.Parse(amount, CultureInfo.InvariantCulture), dueDate = "2026-11-30"
+        };
+
+        using var response = await classroom.Teacher.PostAsJsonAsync("/api/payments", request);
+        Assert.Equal(valid ? HttpStatusCode.Created : HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    private sealed class PaymentClock : TimeProvider
+    {
+        public DateTimeOffset? UtcNow { get; set; }
+        public override DateTimeOffset GetUtcNow() => UtcNow ?? DateTimeOffset.UtcNow;
     }
 
     [Fact]

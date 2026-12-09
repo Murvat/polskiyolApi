@@ -120,7 +120,7 @@ public class MessagesController : ControllerBase
         await _data.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         var response = MessageResponse.FromMessage(message);
-        await _notifications.MessageCreatedAsync(response);
+        await _notifications.MessageCreatedAsync(conversationId);
 
         return CreatedAtAction(
             nameof(GetMessage),

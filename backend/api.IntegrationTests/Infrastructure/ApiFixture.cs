@@ -19,6 +19,7 @@ public sealed class ApiFixture : IAsyncLifetime
     public const string AdminEmail = "admin@example.test";
 
     private readonly SaveGate<Payment> _paymentGate = new(EntityState.Added);
+    private readonly SaveGate<Payment> _completionGate = new(EntityState.Modified);
     private readonly SaveGate<FeedPost> _feedDeleteGate = new(EntityState.Deleted);
     private readonly string _connectionString =
         Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
@@ -40,7 +41,7 @@ public sealed class ApiFixture : IAsyncLifetime
         {
             builder.UseEnvironment("IntegrationTests");
             builder.ConfigureServices(services =>
-                services.AddDbContext<AppDbContext>(options => options.AddInterceptors(_paymentGate, _feedDeleteGate)));
+                services.AddDbContext<AppDbContext>(options => options.AddInterceptors(_paymentGate, _completionGate, _feedDeleteGate)));
         });
 
         using var scope = _factory.Services.CreateScope();
@@ -82,6 +83,10 @@ public sealed class ApiFixture : IAsyncLifetime
             .Options);
     }
 
+    public AppDbContext OpenApiDatabase() => CreateDatabase(_apiDatabaseName);
+    public (Task Reached, TaskCompletionSource Resume) PauseNextPaymentInsert() => _paymentGate.PauseNext();
+    public (Task Reached, TaskCompletionSource Resume) PauseNextPaymentCompletion() => _completionGate.PauseNext();
+
     public void SynchronizeNextTwoPaymentInserts() => _paymentGate.Arm();
     public void SynchronizeNextTwoFeedDeletes() => _feedDeleteGate.Arm();
 
@@ -99,6 +104,17 @@ public sealed class ApiFixture : IAsyncLifetime
     {
         private TaskCompletionSource? _ready;
         private int _arrivals;
+        private TaskCompletionSource? _paused;
+        private TaskCompletionSource? _resume;
+
+        public (Task Reached, TaskCompletionSource Resume) PauseNext()
+        {
+            var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _resume = resume;
+            _paused = paused;
+            return (paused.Task, resume);
+        }
 
         public void Arm()
         {
@@ -111,9 +127,20 @@ public sealed class ApiFixture : IAsyncLifetime
             InterceptionResult<int> result,
             CancellationToken cancellationToken = default)
         {
-            var ready = _ready;
-            if (ready is null || eventData.Context is null ||
+            if ((_ready is null && _paused is null) || eventData.Context is null ||
                 !eventData.Context.ChangeTracker.Entries<TEntity>().Any(e => e.State == state))
+                return result;
+
+            var paused = Interlocked.Exchange(ref _paused, null);
+            if (paused is not null)
+            {
+                paused.SetResult();
+                await _resume!.Task.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
+                return result;
+            }
+
+            var ready = _ready;
+            if (ready is null)
                 return result;
 
             if (Interlocked.Increment(ref _arrivals) == 2)

@@ -10,6 +10,7 @@ public interface IApiData
     void Add<TEntity>(TEntity entity) where TEntity : class;
     void Remove<TEntity>(TEntity entity) where TEntity : class;
     Task<IDbContextTransaction> BeginSerializableAsync(CancellationToken ct);
+    Task<IDbContextTransaction> BeginRepeatableReadAsync(CancellationToken ct);
     Task<int> SaveChangesAsync(CancellationToken ct);
 }
 
@@ -22,6 +23,9 @@ public sealed class ApiData(AppDbContext context) : IApiData
     public void Remove<TEntity>(TEntity entity) where TEntity : class => context.Remove(entity);
     public Task<IDbContextTransaction> BeginSerializableAsync(CancellationToken ct) =>
         context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+
+    public Task<IDbContextTransaction> BeginRepeatableReadAsync(CancellationToken ct) =>
+        context.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
 
     public Task<int> SaveChangesAsync(CancellationToken ct) => context.SaveChangesAsync(ct);
 }

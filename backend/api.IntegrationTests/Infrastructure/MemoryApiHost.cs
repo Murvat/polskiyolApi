@@ -11,7 +11,7 @@ using PolskiYol.Services;
 
 namespace PolskiYol.Tests.Infrastructure;
 
-internal sealed class MemoryApiHost : WebApplicationFactory<Program>
+internal sealed class MemoryApiHost(Action<IServiceCollection>? configure = null) : WebApplicationFactory<Program>
 {
     private readonly Dictionary<string, string?> _configuration = new()
     {
@@ -51,6 +51,7 @@ internal sealed class MemoryApiHost : WebApplicationFactory<Program>
             services.AddSingleton<IRefreshTokenStore>(new MemoryRefreshTokens(accounts));
             services.AddSingleton<IStudentAssignmentStore>(new MemoryAssignments(data));
             services.AddSingleton<IMaterialBlobStore, MemoryBlobs>();
+            configure?.Invoke(services);
         });
     }
 
